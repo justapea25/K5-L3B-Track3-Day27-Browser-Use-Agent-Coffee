@@ -1,53 +1,83 @@
-"""Mô-đun [4] — Định tuyến 5 model Gemini, cắt khối `SKILL.md` & bật thị giác kệ ảnh (`harness/agent/router.py`)."""
+"""Mô-đun [4] — Định tuyến model Gemini, cắt khối `SKILL.md` & bật thị giác kệ ảnh (`harness/agent/router.py`)."""
 from __future__ import annotations
 
+import re
+from typing import Any, Mapping
+
+from harness.agent.semantics import ROOM_REGION, all_refs, cashier_controls, norm, otp_input
 from harness.runtime.models_catalog import cheapest_chat_model
 from harness.runtime.types import ModelRoute, Snapshot, StepContext
 
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+RESCUE_MODEL = "gemini-3.8-flash"
+LOW_BUDGET_USD = 0.04
+MIN_SHELF_IMAGES = 3
+
+_CONTEXT_WORDS = {
+    "thu_ngan": r"thu ngân|khay ví|sổ giao dịch|đặt cọc",
+    "khi_ap": r"khí áp|quy chế|hồ sơ|bao gói",
+    "muc_luc": r"khóa đồng|ngăn thẻ|tờ dặn|\bđèn\b|bánh số|vật phẩm vị trí",
+    "tien_sanh": r"kiểm thẻ|mật khẩu",
+}
+
+
+def _shelf_images(snapshot: Snapshot) -> int:
+    """Số ảnh trên kệ mà tên chỉ là số thứ tự, không mô tả bìa."""
+    return sum(1 for r in all_refs(snapshot) if r.get("role") == "img" and re.search(r"\d\s*$", str(r.get("name") or "")))
+
+
+def _context_id(snapshot: Snapshot) -> str | None:
+    if otp_input(snapshot) is not None or cashier_controls(snapshot):
+        return "thu_ngan"
+    if _shelf_images(snapshot) >= MIN_SHELF_IMAGES:
+        return "muc_luc"
+    # Cửa và cổng mang tên phòng KẾ TIẾP nên không dùng làm dấu hiệu nhận phòng.
+    names = [norm(r.get("name")) for r in all_refs(snapshot)]
+    names = [n for n in names if not n.startswith(("cửa", "cổng"))]
+    scores = {cid: sum(1 for n in names if re.search(rx, n)) for cid, rx in _CONTEXT_WORDS.items()}
+    best = max(scores, key=lambda cid: scores[cid])
+    return best if scores[best] else None
+
+
+def _is_stuck(ctx: Mapping[str, Any]) -> bool:
+    """Hai hành động gần nhất đều hỏng / bị chặn, hoặc ba hành động gần nhất giống hệt nhau."""
+    if int(ctx.get("consecutive_failures") or 0) >= 2 or ctx.get("weak_requested_upgrade"):
+        return True
+    log = [e for e in (ctx.get("memory") or {}).get("tried_actions_log") or []
+           if isinstance(e, Mapping) and not norm(e.get("name")).startswith("bánh số")]
+    if len(log) >= 2 and not any(e.get("ok") for e in log[-2:]):
+        return True
+    return len(log) >= 3 and len({(e.get("fingerprint"), e.get("action_type")) for e in log[-3:]}) == 1
+
 
 def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
-    """Chọn model Gemini từ `harness/runtime/config/models_allowed.json`, khối `context_id` và cờ thị giác `use_visual_decision`.
+    """Một model cân bằng cho mọi bước, nâng bậc khi kẹt, hạ bậc khi sắp hết ngân sách."""
+    refs = all_refs(snapshot)
+    context_id = _context_id(snapshot)
+    visual = _shelf_images(snapshot) >= MIN_SHELF_IMAGES
+    # Bước cần suy luận: đối chiếu quy chế ở trạm điều khiển, hoặc trang đang báo lỗi.
+    needs_thinking = bool(snapshot.get("alerts")) or (
+        context_id == "khi_ap" and any(r.get("role") == "combobox" for r in refs if r.get("region") != ROOM_REGION)
+    )
+    budget = ctx.get("budget_remaining_usd")
 
-    Kiểm nhanh riêng tệp này (Quick Unit Test):
-      python -m pytest -q tests/public -k Router   # $0, kiểm định tuyến model & không đếm screen_index
-
-    Bản nền đang chạy (Naive Baseline):
-      Luôn trả về model chat rẻ nhất (`cheapest_chat_model()`) với `reasoning_effort="low"`,
-      `use_visual_decision=False`, `send_image=False`, `context_id=None`. Nhờ vậy bản nền chạy `--live`
-      rất rẻ (theo đơn giá thấp nhất trong `harness/runtime/config/models_allowed.json`) nhưng sẽ bị "mù chữ" ở Phòng Kệ 6 Ảnh (không bật `gemini-decision-1`) và gửi trọn
-      `SKILL.md` ở mọi bước.
-
-    Tiêu chí kiểm chứng (Verification Criteria):
-      - Tên `model` PHẢI nằm trong 5 model chat của `harness/runtime/config/models_allowed.json` (tuyệt đối không
-        gán `gemini-decision-1` vào khóa `"model"` — công cụ thị giác chỉ bật qua `use_visual_decision=True`).
-      - Không rẽ nhánh theo `screen_index` hay `step_index` (thứ tự phòng đảo giữa Đề 1 / Đề 2 / Đề ẩn).
-      - Phát hiện kệ ảnh có nhiều `role="img"` thiếu mô tả chi tiết bìa sách để bật `use_visual_decision=True`.
-
-    [Lựa chọn kiến trúc · Architecture Choice]:
-      Cân bằng giữa chất lượng suy luận (`A`, `S`) và chi phí chuẩn (`E`, thưởng `+5` khi `T <= 0,5 × T₀`):
-      chọn bậc model nào cho bước đọc chữ thường vs bước đối soát thu ngân/quy chế phức tạp, mức
-      `reasoning_effort`, và có cắt `context_id` trong `harness/SKILL.md` để giảm ~50% token hay không.
-    """
-    refs = snapshot.get("refs") or []
-    img_refs = [r for r in refs if r.get("role") == "img"]
-    has_alert = bool(snapshot.get("alerts"))
-    has_otp_input = any(r.get("autocomplete") == "one-time-code" for r in refs)
-    failures = int(ctx.get("consecutive_failures") or 0)
-    upgrade_requested = bool(ctx.get("weak_requested_upgrade"))
-
-    # [Bước TODO 4.1] — Phát hiện kệ nhiều ảnh thiếu mô tả chữ -> trả `use_visual_decision=True` (và `send_image=True`).
-    # [Bước TODO 4.2] — Chọn `context_id` khớp tiêu đề `## [CONTEXT: <tên>]` trong `harness/SKILL.md` thuần theo nhãn WAI-ARIA.
-    # [Bước TODO 4.3] — Nâng bậc model / `reasoning_effort` ở tình huống rủi ro cao (thu ngân, có alert, lỗi lặp >= 2).
-    _ = (img_refs, has_alert, has_otp_input, failures, upgrade_requested)
+    if budget is not None and float(budget) < LOW_BUDGET_USD:
+        model, effort, tokens, reason = cheapest_chat_model(), "low", 800, "sắp hết ngân sách lượt chạy"
+    elif _is_stuck(ctx):
+        model, effort, tokens, reason = RESCUE_MODEL, "low", 1500, "kẹt lặp lại — nâng bậc"
+    elif needs_thinking:
+        model, effort, tokens, reason = DEFAULT_MODEL, "low", 1200, "bước nhiều điều kiện"
+    else:
+        model, effort, tokens, reason = DEFAULT_MODEL, "none", 400, "bước đọc nhãn và thao tác thẳng"
 
     return {
-        "model": cheapest_chat_model(),
-        "reasoning_effort": "low",
-        "max_output_tokens": None,
-        "temperature": None,
+        "model": model,
+        "reasoning_effort": effort,
+        "max_output_tokens": tokens,
+        "temperature": 0.0,
         "send_image": False,
-        "use_visual_decision": False,
-        "context_id": None,
-        "subgoal": "",
-        "reason": "naive_baseline: dùng model chat rẻ nhất, chưa bật thị giác kệ ảnh",
+        "use_visual_decision": visual,
+        "context_id": context_id,
+        "subgoal": context_id or "chưa nhận ra khu vực",
+        "reason": reason,
     }
