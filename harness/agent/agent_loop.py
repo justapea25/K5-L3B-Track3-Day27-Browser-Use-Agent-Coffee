@@ -5,12 +5,14 @@ import re
 from typing import Any, Callable, Mapping
 
 from harness.agent.autopilot import next_known_step
-from harness.agent.semantics import all_refs, canonical_target, infer_field, is_cancel_twin, norm, otp_input
+from harness.agent.chamber import chamber_step
+from harness.agent.semantics import all_refs, canonical_target, current_values, infer_field, is_cancel_twin, norm, otp_input
 from harness.agent.shelf import shelf_step, target_slot
 from harness.runtime.types import Snapshot, StepContext
 
 REPAIR_MODEL = "gemini-3.8-flash"
 BACKUP_MODELS = ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite")
+MAX_SAME_VISIT = 2  # cùng thao tác ở cùng trạng thái trang: quá số này là đang lặp vòng
 REF_ACTIONS = ("click_ref", "fill_ref", "select_ref", "check_ref")
 OTHER_ACTIONS = ("visual_triage_shelf", "set_lock_wheels", "request_handoff", "handoff", "navigate", "wait", "done")
 
@@ -29,6 +31,22 @@ def _repeats(action: Mapping[str, Any], item: Mapping[str, Any], ctx: Mapping[st
     return len(log) >= 2 and all((e.get("fingerprint"), e.get("action_type")) == key for e in log[-2:])
 
 
+def _visit_key(action: Mapping[str, Any], item: Mapping[str, Any] | None, snapshot: Mapping[str, Any]) -> str:
+    """Dấu của «làm việc này ở đúng trạng thái trang này»: chữ trên trang + giá trị các ô + thao tác."""
+    values = sorted(current_values(str(snapshot.get("ax_tree") or "")).items())
+    checks = [r.get("checked") for r in all_refs(snapshot) if r.get("checked") is not None]
+    act = (action.get("type"), (item or {}).get("name"), (item or {}).get("region"), action.get("value"), action.get("code"))
+    return repr((str(snapshot.get("text") or ""), values, checks, act))
+
+
+def _remember_visit(action: Mapping[str, Any], snapshot: Snapshot, ctx: StepContext) -> None:
+    memory = ctx.get("memory")
+    if isinstance(memory, dict):
+        visits = memory.setdefault("visits", {})
+        key = _visit_key(action, canonical_target(snapshot, action), snapshot)
+        visits[key] = visits.get(key, 0) + 1
+
+
 def find_problem(action: Any, snapshot: Snapshot, route: Mapping[str, Any], ctx: StepContext, prompt: str) -> str:
     """Lý do hành động không dùng được, hoặc chuỗi rỗng nếu đạt."""
     if not isinstance(action, Mapping) or not action.get("type"):
@@ -38,6 +56,10 @@ def find_problem(action: Any, snapshot: Snapshot, route: Mapping[str, Any], ctx:
         return f"type {kind!r} không hợp lệ"
     if kind == "done":
         return "nhiệm vụ chưa xong (xong thì hệ thống tự chuyển phòng) — chọn một thao tác khác"
+
+    visits = (ctx.get("memory") or {}).get("visits") or {}
+    if visits.get(_visit_key(action, canonical_target(snapshot, action), snapshot), 0) >= MAX_SAME_VISIT:
+        return "đã làm đúng thao tác này ở đúng trạng thái trang này mà không tiến triển — đổi lựa chọn hoặc làm bước khác"
 
     refs = all_refs(snapshot)
     picked = target_slot(ctx.get("memory") or {}, _picked_slot(prompt))
@@ -105,7 +127,7 @@ def _chat(llm_tools: Mapping[str, Callable[..., Any]], **kwargs: Any) -> Any:
             raise first_error
 
 
-def run_agent_step(
+def _decide(
     snapshot: Snapshot,
     route: Mapping[str, Any],
     ctx: StepContext,
@@ -114,13 +136,18 @@ def run_agent_step(
     """Bước cơ học thì đi thẳng ($0); còn lại gọi model 1 lần; chỉ gọi lần 2 (model mạnh hơn, kèm lý do) khi kiểm tra tất định không đạt."""
     prompt = str(ctx.get("compressed_prompt") or "")
 
-    def look(question: str) -> Any:
+    def expert(system_text: str, question: str, image: bool, effort: str = "medium") -> Any:
         resp = _chat(
-            llm_tools,
-            system_prompt="Bạn đối chiếu ảnh với mô tả bằng tiếng Việt. Chỉ trả JSON.", user_text=question,
-            model=REPAIR_MODEL, reasoning_effort="low", max_output_tokens=1500, temperature=0.0, send_image=True,
+            llm_tools, system_prompt=system_text, user_text=question, model=REPAIR_MODEL,
+            reasoning_effort=effort, max_output_tokens=4000 if effort == "medium" else 1500, temperature=0.0, send_image=image,
         )
         return resp.get("parsed") if isinstance(resp, Mapping) else None
+
+    def look(question: str, effort: str = "medium") -> Any:
+        return expert("Bạn đối chiếu ảnh với mô tả bằng tiếng Việt. Chỉ trả JSON.", question, True, effort)
+
+    def think(question: str) -> Any:
+        return expert("Bạn áp dụng quy chế vào hồ sơ, cẩn thận từng điều khoản. Chỉ trả JSON.", question, False)
 
     step = shelf_step(snapshot, ctx, _picked_slot(prompt), look)
     if step is not None:
@@ -128,6 +155,9 @@ def run_agent_step(
     known = next_known_step(snapshot, ctx, target_slot(ctx.get("memory") or {}, _picked_slot(prompt)))
     if known is not None and not find_problem(known, snapshot, route, ctx, prompt):
         return _finalize(known, snapshot, ctx)
+    rule = chamber_step(snapshot, ctx, think)
+    if rule is not None and not find_problem(rule, snapshot, route, ctx, prompt):
+        return _finalize(rule, snapshot, ctx)
     system = llm_tools["compose_system_prompt"](route.get("context_id"))
 
     def ask(user_text: str, model: str, effort: str, max_tokens: int | None) -> Any:
@@ -153,3 +183,16 @@ def run_agent_step(
     if problem:
         return {"type": "wait", "reason": f"bỏ qua đề xuất không hợp lệ: {problem}"[:200]}
     return _finalize(action, snapshot, ctx)
+
+
+def run_agent_step(
+    snapshot: Snapshot,
+    route: Mapping[str, Any],
+    ctx: StepContext,
+    llm_tools: Mapping[str, Callable[..., Any]],
+) -> dict[str, Any] | None:
+    """Quyết định một bước rồi ghi dấu trạng thái để không lặp vòng."""
+    action = _decide(snapshot, route, ctx, llm_tools)
+    if isinstance(action, Mapping):
+        _remember_visit(action, snapshot, ctx)
+    return action

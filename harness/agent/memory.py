@@ -190,7 +190,8 @@ def _track_room(snapshot: Snapshot, memory: dict[str, Any]) -> None:
     log = memory.get("tried_actions_log") or []
     if title and title != memory.get("room_key"):
         memory["room_key"], memory["room_log_start"], memory["workbench"] = title, len(log), ""
-        memory.pop("shelf", None)
+        for key in ("shelf", "chamber", "visits"):
+            memory.pop(key, None)
     book = BOOK_RE.search(str(snapshot.get("text") or ""))
     if book and not cashier_controls(snapshot):
         memory.setdefault("shelf", {}).setdefault("stamps", {})[book.group(1)] = book.group(2)
