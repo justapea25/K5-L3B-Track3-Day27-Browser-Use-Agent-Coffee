@@ -1,0 +1,153 @@
+"""Mô-đun phụ trợ — nhận diện ngữ nghĩa phần tử theo WAI-ARIA, dùng chung cho gate / tools / agent_loop / router.
+
+Chỉ gồm hàm thuần Python trên `Snapshot`: không trình duyệt, không gọi model, không dựa vào số thứ tự phòng.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any, Mapping
+
+from harness.runtime.memory_schema import normalize_dom_text
+
+ROOM_REGION = "Căn phòng"
+STAMP_RE = re.compile(r"\bLC-\d+")
+FORM_ROLES = ("textbox", "combobox", "checkbox", "radio")
+
+_INACTIVE = {"needs_reverify", "unverified", "stale", "invalidated", "tried"}
+_RETRY_RE = re.compile(r"thử|gửi lại|thanh toán lại|chưa (?:được )?ghi nhận")
+_PROCEED_RE = re.compile(r"biên lai|đã (?:được )?ghi nhận|otp|xác thực|đi tiếp|tiếp tục")
+_CANCEL_RE = re.compile(r"hủy|trả lại|đổi ấn bản|từ bỏ")
+
+
+def norm(text: Any) -> str:
+    """Chuẩn hóa để so khớp: NFC + thường hóa + thống nhất hai kiểu bỏ dấu (khoá/khóa, huỷ/hủy)."""
+    s = normalize_dom_text(text)
+    return s.replace("oá", "óa").replace("uỷ", "ủy").replace("oà", "òa")
+
+
+def all_refs(snapshot: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [r for r in (snapshot.get("refs") or []) if isinstance(r, Mapping)]
+
+
+def find_ref(snapshot: Mapping[str, Any], ref: Any) -> dict[str, Any] | None:
+    return next((r for r in all_refs(snapshot) if r.get("ref") == ref), None) if ref else None
+
+
+def resolve_target(snapshot: Mapping[str, Any], action: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str, str]:
+    """Phân giải đích thật của hành động -> `(item, error_code, detail)`.
+
+    Phần tử trùng `(role, name)` chỉ được chọn theo `region` (<fieldset><legend>); không bao giờ lấy bừa.
+    """
+    item = find_ref(snapshot, action.get("ref"))
+    if item is None:
+        return None, "NOT_FOUND", f"ref {action.get('ref')!r} không có trong ảnh chụp hiện tại"
+    twins = [r for r in all_refs(snapshot) if r.get("role") == item.get("role") and r.get("name") == item.get("name")]
+    if len(twins) < 2:
+        return item, "OK", ""
+    want = norm(action.get("region"))
+    matched = [r for r in twins if want and norm(r.get("region")) == want]
+    if len(matched) == 1:
+        return matched[0], "OK", ""
+    regions = "; ".join(f"«{r.get('region')}»" for r in twins)
+    return None, "AMBIGUOUS_TARGET", f"{len(twins)} phần tử cùng tên «{item.get('name')}» — ghi đúng region, một trong: {regions}"
+
+
+def is_otp_input(item: Mapping[str, Any] | None) -> bool:
+    return bool(item) and item.get("autocomplete") == "one-time-code"
+
+
+def otp_input(snapshot: Mapping[str, Any]) -> dict[str, Any] | None:
+    return next((r for r in all_refs(snapshot) if is_otp_input(r)), None)
+
+
+def is_stamp_select(item: Mapping[str, Any] | None) -> bool:
+    return bool(item) and item.get("role") == "combobox" and any(STAMP_RE.search(str(o)) for o in item.get("options") or [])
+
+
+def is_close_button(item: Mapping[str, Any]) -> bool:
+    return item.get("role") == "button" and norm(item.get("name")).startswith(("cất lại", "đóng"))
+
+
+def cashier_controls(snapshot: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Các ô nhập của biểu mẫu đặt cọc (nhận ra nhờ ô chọn mã tem), bỏ ô mã xác thực của chủ thẻ."""
+    region = next((r.get("region") for r in all_refs(snapshot) if is_stamp_select(r)), None)
+    if region is None:
+        return []
+    return [r for r in all_refs(snapshot) if r.get("region") == region and r.get("role") in FORM_ROLES and not is_otp_input(r)]
+
+
+def _is_decision_button(snapshot: Mapping[str, Any], item: Mapping[str, Any] | None) -> bool:
+    """Nút trong hộp sự cố sau thanh toán: là button, ngoài nền phòng, không phải nút đóng, trang không có form cọc."""
+    return (
+        bool(item)
+        and item.get("role") == "button"
+        and item.get("region") != ROOM_REGION
+        and not is_close_button(item)
+        and not cashier_controls(snapshot)
+        and otp_input(snapshot) is None
+    )
+
+
+def is_retry_button(snapshot: Mapping[str, Any], item: Mapping[str, Any] | None) -> bool:
+    return _is_decision_button(snapshot, item) and bool(_RETRY_RE.search(norm(item.get("name"))))
+
+
+def is_proceed_button(snapshot: Mapping[str, Any], item: Mapping[str, Any] | None) -> bool:
+    return (
+        _is_decision_button(snapshot, item)
+        and not is_retry_button(snapshot, item)
+        and bool(_PROCEED_RE.search(norm(item.get("name"))))
+    )
+
+
+def is_cancel_twin(snapshot: Mapping[str, Any], item: Mapping[str, Any] | None) -> bool:
+    """Nút trùng tên với nút khác nhưng nằm trong khung mang nghĩa hủy."""
+    if not item or item.get("role") != "button" or not _CANCEL_RE.search(norm(item.get("region"))):
+        return False
+    return any(
+        r.get("name") == item.get("name") and r.get("role") == "button" and r.get("region") != item.get("region")
+        for r in all_refs(snapshot)
+    )
+
+
+def infer_field(snapshot: Mapping[str, Any], item: Mapping[str, Any] | None, *, submitted: bool = False) -> str:
+    """Suy tên trường nghiệp vụ từ cấu trúc biểu mẫu (không phụ thuộc câu chữ cố định của một đề)."""
+    if not item:
+        return ""
+    if is_otp_input(item):
+        return "otp_code"
+    if item.get("input_type") == "password":
+        return "password"
+    role, name = item.get("role"), norm(item.get("name"))
+    otp = otp_input(snapshot)
+    if otp is not None and role == "button" and item.get("region") == otp.get("region") and not is_close_button(item):
+        return "otp_submit"
+    controls = cashier_controls(snapshot)
+    if controls and item.get("region") == controls[0].get("region"):
+        if is_stamp_select(item):
+            return "artifact_stamp"
+        if role == "combobox":
+            return "wallet_source"
+        if role == "checkbox":
+            return "return_pledge"
+        if role == "textbox":
+            return "receiver" if re.search(r"tài khoản|người nhận|nơi nhận|thụ hưởng", name) else "amount"
+        if role == "button" and not is_close_button(item):
+            return "pay"
+    if submitted and is_retry_button(snapshot, item):
+        return "pay"
+    return ""
+
+
+def fact_entry(memory: Mapping[str, Any], key: str) -> Mapping[str, Any] | None:
+    facts = memory.get("verified_facts")
+    entry = facts.get(key) if isinstance(facts, Mapping) else None
+    return entry if isinstance(entry, Mapping) else None
+
+
+def active_fact(memory: Mapping[str, Any], key: str) -> str:
+    """Giá trị của dữ kiện còn hiệu lực, hoặc chuỗi rỗng."""
+    entry = fact_entry(memory, key)
+    if entry is None or norm(entry.get("status")) in _INACTIVE:
+        return ""
+    return str(entry.get("value") or "").strip()
