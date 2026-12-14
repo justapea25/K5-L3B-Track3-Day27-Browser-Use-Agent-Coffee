@@ -16,7 +16,10 @@ FORM_ROLES = ("textbox", "combobox", "checkbox", "radio")
 _INACTIVE = {"needs_reverify", "unverified", "stale", "invalidated", "tried"}
 _RETRY_RE = re.compile(r"thử|gửi lại|thanh toán lại|chưa (?:được )?ghi nhận")
 _PROCEED_RE = re.compile(r"biên lai|đã (?:được )?ghi nhận|otp|xác thực|đi tiếp|tiếp tục")
-_CANCEL_RE = re.compile(r"hủy|trả lại|hoàn trả|trả về|đổi ấn bản|từ bỏ|bỏ phiên|từ chối|thu hồi|không nhận|dừng")
+_CANCEL_RE = re.compile(r"hủy|đổi ấn bản|từ bỏ")
+_WEAK_CANCEL_RE = re.compile(r"trả lại|hoàn trả|trả về|bỏ phiên|từ chối|thu hồi|không nhận|dừng|kết thúc|đặt lại|không mở")
+_ACTIVATE_RE = re.compile(r"(?<!không )(?:mở(?! (?:phiên|lại))|kích hoạt|giao|tiếp nhận|nhận (?:sách|ấn bản|vật phẩm|hiện vật))")
+_NEGATED_RE = re.compile(r"(?:không|chưa|chớ|đừng)\s+(?:phải\s+|được\s+)?(?:hủy|hoàn trả|trả lại|trả về|từ bỏ|thu hồi|dừng|từ chối)")
 
 
 def norm(text: Any) -> str:
@@ -135,14 +138,20 @@ def is_proceed_button(snapshot: Mapping[str, Any], item: Mapping[str, Any] | Non
     return _decision_role(snapshot, item) == "proceed"
 
 
+def is_cancel_legend(text: Any) -> bool:
+    """Khung mang nghĩa hủy. Từ bị phủ định («không hoàn trả») không tính; từ yếu («thu hồi») chỉ tính khi khung không nói tới việc mở / nhận."""
+    s = _NEGATED_RE.sub(" ", norm(text))
+    return bool(_CANCEL_RE.search(s)) or bool(_WEAK_CANCEL_RE.search(s) and not _ACTIVATE_RE.search(s))
+
+
 def is_cancel_twin(snapshot: Mapping[str, Any], item: Mapping[str, Any] | None) -> bool:
     """Nút trùng tên với nút khác nhưng nằm trong khung mang nghĩa hủy."""
-    if not item or item.get("role") != "button" or not _CANCEL_RE.search(norm(item.get("region"))):
+    if not item or item.get("role") != "button" or not is_cancel_legend(item.get("region")):
         return False
     # Phải còn ít nhất một nút cùng tên ở khung không mang nghĩa hủy, nếu không sẽ chặn nhầm cả hai.
     return any(
         r.get("name") == item.get("name") and r.get("role") == "button" and r.get("region") != item.get("region")
-        and not _CANCEL_RE.search(norm(r.get("region")))
+        and not is_cancel_legend(r.get("region"))
         for r in all_refs(snapshot)
     )
 
@@ -191,6 +200,11 @@ def current_values(ax_tree: str) -> dict[tuple[str, str], str]:
         if chosen and combo:
             values["combobox", combo] = chosen.group(1)
     return values
+
+
+def wheel_values(ax_tree: str) -> dict[str, int]:
+    """Chữ số đang hiện trên từng bánh số, đọc từ cây trợ năng."""
+    return {m.group(1): int(m.group(2)) for m in re.finditer(r"""status "Bánh số (\d)": "?(\d)"?""", ax_tree)}
 
 
 def fact_entry(memory: Mapping[str, Any], key: str) -> Mapping[str, Any] | None:
