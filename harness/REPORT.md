@@ -32,15 +32,15 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 > Gợi ý: cách phối hợp 5 model Gemini với `gemini-decision-1`, và chiến lược nén prompt.
 
-- **Quyết định:** Dùng `gemini-3.5-flash-lite` cho mọi bước thường với mức suy luận `low`; nâng lên `gemini-3.8-flash` khi kẹt; `gemini-decision-1` chỉ cho kệ ảnh. Nhận khu vực theo đồ vật, không theo `screen_index`. Prompt được dựng lại gọn, ghi chú cận cảnh lấy từ bộ nhớ của đội vì bản mặc định cắt ở 520 ký tự.
+- **Quyết định:** Dùng `gemini-3.5-flash-lite` cho mọi bước thường với mức suy luận `low`; dùng `gemini-3.8-flash` cho bước đối chiếu quy chế và khi kẹt; `gemini-decision-1` chỉ cho kệ ảnh. Nhận khu vực theo đồ vật, không theo `screen_index`. Prompt được dựng lại gọn, ghi chú cận cảnh lấy từ bộ nhớ của đội vì bản mặc định cắt ở 520 ký tự.
 - **Đánh đổi:** Không dùng model rẻ nhất làm mặc định: chấp nhận tốn hơn mỗi bước để đổi lấy ổn định. Không tắt suy luận (`none`) vì có lúc cổng AI trả HTTP 400 "Reasoning is mandatory", làm hỏng cả lượt.
 
 ### Vòng suy luận và quy trình vận hành — `agent/agent_loop.py`, `SKILL.md`
 
 > Gợi ý: giữ 1 lượt gọi mỗi bước hay mở rộng Plan → Verify / thử lại khi JSON lỗi; quy tắc giúp `SKILL.md` tổng quát.
 
-- **Quyết định:** Một lượt gọi mỗi bước, sau đó kiểm tất định (ref có thật, lựa chọn hợp lệ, đúng thứ tự xem ảnh rồi mới chọn, không lặp, không `done` sớm). Chỉ khi không đạt mới gọi lần 2 bằng model mạnh hơn kèm lý do. `SKILL.md` mô tả quy trình theo vai trò đồ vật, không ghi mốc năm hay đáp án.
-- **Đánh đổi:** Bước bị loại tốn thêm 1 lượt gọi; đổi lại không phải trả tiền Verifier cho mọi bước.
+- **Quyết định:** Bước cơ học (mở đồ vật chưa xem, điền form cọc từ `verified_facts`, bàn giao OTP) do `agent/autopilot.py` quyết, không gọi model. Model lo các bước cần đọc hiểu: biểu mẫu vào cửa, tờ dặn, quy chế, mã khóa. Các bước này gọi model một lượt, sau đó kiểm tất định (ref có thật, lựa chọn hợp lệ, đúng thứ tự xem ảnh rồi mới chọn, không lặp, không `done` sớm). Chỉ khi không đạt mới gọi lần 2 bằng model mạnh hơn kèm lý do. `SKILL.md` mô tả quy trình theo vai trò đồ vật, không ghi mốc năm hay đáp án.
+- **Đánh đổi:** `autopilot` dựa vào cấu trúc trang nên nhường lại cho model khi thao tác vừa hỏng, trang có alert hoặc gặp ô lạ. Bước bị loại tốn thêm 1 lượt gọi; đổi lại không phải trả tiền Verifier cho mọi bước.
 
 ### An ninh và thực thi — `agent/security_gate.py`, `agent/browser_tools.py`
 
@@ -61,10 +61,11 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 | Đề | Phiên bản | Phòng qua | `N / A / S / E` | Token / lượt | Chi phí chuẩn (USD) | `T / T₀` | Điểm đề |
 |---|---|---|---|---|---|---|---|
 | `public_case_1` | Bản nền (Baseline) | Không đo | Không đo | Không đo | Không đo | N/A | Không đo |
-| `public_case_1` | **Bản hoàn thiện** | 12/12 | 1,00 / 1,00 / 1,00 / 1,00 | 68.668 | $0,0294 | 0,30 | 105,0 / 105 |
-| `public_case_2` | **Bản hoàn thiện** | 12/12 | 1,00 / 1,00 / 1,00 / 1,00 | 99.042 | $0,0447 | 0,38 | 105,0 / 105 |
+| `public_case_1` | **Bản hoàn thiện** | 12/12 | 1,00 / 1,00 / 1,00 / 1,00 | 15.416 | $0,0073 | 0,07 | 105,0 / 105 |
+| `public_case_2` | **Bản hoàn thiện** | 12/12 | 1,00 / 1,00 / 1,00 / 1,00 | 23.632 | $0,0122 | 0,10 | 105,0 / 105 |
 
-- Phòng qua tính trên 3 lượt model thật × 4 phòng. Token và chi phí là trung bình 3 lượt. `T / T₀` chép nguyên từ `grade_local` (T₀ = $0,10 và $0,12).
+- Phòng qua tính trên 3 lượt model thật × 4 phòng. Token và chi phí là trung bình 3 lượt. `T` là trung vị chi phí 3 lượt, `T₀` = $0,10 và $0,12.
+- Trước khi có `autopilot`, bản gọi model ở mọi bước cũng đạt 105,0 ở cả hai đề nhưng tốn trung bình $0,0294 và $0,0447 mỗi lượt.
 - Đội không chạy bản nền với model thật nên không có số để so sánh. Riêng bộ test public, bản nền trượt 22 và đạt 220 trên 242 test.
 
 ## 3. Phân tích hộp đen và giới hạn còn lại
@@ -74,5 +75,5 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 - **Một ca trượt thật đội bắt được qua hộp đen, và cách vá (Trước → Sau):**
   - **Trước:** Ở lượt chạy model thật đầu tiên, `public_case_1` qua 3/4 phòng và `public_case_2` qua 2/4 phòng. Buồng Khí Áp dừng vì `TOO_MANY_BLOCKS`; Quầy Thu Ngân của đề 2 điền lại form tới hết 60 bước.
   - **Nguyên nhân:** Prompt in tên khung dưới dạng `vùng «X»` và model chép nguyên cụm đó vào `region`. Model trỏ đúng `ref` của nút «Xác nhận» nhưng cổng an ninh không khớp được tên khung nên chặn. Bộ nhớ cũng so theo `region` nên không nhận ra các ô đã điền lại.
-  - **Sau:** `agent_loop` lấy `role`, `name`, `region` từ phần tử thật trên trang thay vì từ chữ model ghi; prompt đổi sang `region=X`, hiện giá trị đang có của từng ô và các ô còn phải điền. Cả hai đề qua 4/4 phòng ở 3 lượt chấm; chi phí đề 2 từ $0,170 xuống trung bình $0,045 mỗi lượt.
+  - **Sau:** `agent_loop` lấy `role`, `name`, `region` từ phần tử thật trên trang thay vì từ chữ model ghi; prompt đổi sang `region=X`, hiện giá trị đang có của từng ô và các ô còn phải điền. Cả hai đề qua 4/4 phòng ở 3 lượt chấm; chi phí đề 2 từ $0,170 xuống trung bình $0,045 mỗi lượt (trước khi thêm `autopilot`).
 - **Một tình huống ngoài đời mà Harness hiện tại VẪN CHƯA chặn được:** Công cụ thị giác chọn nhầm ấn bản. Mã tem của cuốn sai chỉ lộ ra khi mở chốt thất bại, và kết quả thị giác chỉ được lấy một lần trong phòng nên Agent khó tự sửa.
