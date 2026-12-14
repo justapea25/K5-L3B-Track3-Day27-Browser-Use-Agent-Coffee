@@ -10,6 +10,7 @@ from harness.agent.shelf import shelf_step, target_slot
 from harness.runtime.types import Snapshot, StepContext
 
 REPAIR_MODEL = "gemini-3.8-flash"
+BACKUP_MODELS = ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite")
 REF_ACTIONS = ("click_ref", "fill_ref", "select_ref", "check_ref")
 OTHER_ACTIONS = ("visual_triage_shelf", "set_lock_wheels", "request_handoff", "handoff", "navigate", "wait", "done")
 
@@ -92,6 +93,18 @@ def _finalize(action: Mapping[str, Any], snapshot: Snapshot, ctx: StepContext) -
     return out
 
 
+def _chat(llm_tools: Mapping[str, Callable[..., Any]], **kwargs: Any) -> Any:
+    """Gọi model; cổng AI từ chối thì thử đúng một model dự phòng. Vẫn hỏng thì ném lỗi gốc để hệ thống ghi là sự cố hạ tầng."""
+    try:
+        return llm_tools["call_chat"](**kwargs)
+    except Exception as first_error:  # noqa: BLE001
+        backup = next(m for m in BACKUP_MODELS if m != kwargs.get("model"))
+        try:
+            return llm_tools["call_chat"](**{**kwargs, "model": backup})
+        except Exception:  # noqa: BLE001
+            raise first_error
+
+
 def run_agent_step(
     snapshot: Snapshot,
     route: Mapping[str, Any],
@@ -102,7 +115,8 @@ def run_agent_step(
     prompt = str(ctx.get("compressed_prompt") or "")
 
     def look(question: str) -> Any:
-        resp = llm_tools["call_chat"](
+        resp = _chat(
+            llm_tools,
             system_prompt="Bạn đối chiếu ảnh với mô tả bằng tiếng Việt. Chỉ trả JSON.", user_text=question,
             model=REPAIR_MODEL, reasoning_effort="low", max_output_tokens=1500, temperature=0.0, send_image=True,
         )
@@ -117,7 +131,8 @@ def run_agent_step(
     system = llm_tools["compose_system_prompt"](route.get("context_id"))
 
     def ask(user_text: str, model: str, effort: str, max_tokens: int | None) -> Any:
-        resp = llm_tools["call_chat"](
+        resp = _chat(
+            llm_tools,
             system_prompt=system,
             user_text=user_text,
             model=model,
