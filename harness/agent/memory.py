@@ -146,10 +146,14 @@ def _track_form(snapshot: Snapshot, memory: dict[str, Any], events: Mapping[str,
         (e.get("name"), e.get("region")) for e in log[int(entry.get("log_len") or 0):]
         if e.get("ok") and e.get("action_type") in ("fill_ref", "select_ref", "check_ref")
     }
-    refilled = all((c.get("name"), c.get("region")) in touched for c in controls)
+    missing = [str(c.get("name")) for c in controls if (c.get("name"), c.get("region")) not in touched]
+    entry_value = "còn phải điền lại: " + "; ".join(missing)
+    refilled = not missing
     clean_page = not snapshot.get("alerts") and not any(c.get("aria_invalid") for c in controls)
     if refilled or clean_page:
         _put_fact(memory, FORM_KEY, "đã điền lại đủ", durability="ephemeral", channel="action_result", step=step)
+    else:
+        memory["verified_facts"][FORM_KEY]["value"] = entry_value
 
 
 def _note_closeup(snapshot: Snapshot, memory: dict[str, Any], room_changed: bool) -> None:

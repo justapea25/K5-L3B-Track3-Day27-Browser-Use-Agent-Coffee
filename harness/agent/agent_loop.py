@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Mapping
 
-from harness.agent.semantics import all_refs, find_ref, infer_field, norm, otp_input
+from harness.agent.semantics import all_refs, canonical_target, infer_field, is_cancel_twin, norm, otp_input
 from harness.runtime.types import Snapshot, StepContext
 
 REPAIR_MODEL = "gemini-3.8-flash"
@@ -53,9 +53,11 @@ def find_problem(action: Any, snapshot: Snapshot, route: Mapping[str, Any], ctx:
     if kind not in REF_ACTIONS:
         return ""
 
-    item = find_ref(snapshot, action.get("ref"))
+    item = canonical_target(snapshot, action)
     if item is None:
         return f"ref {action.get('ref')!r} không có trong danh sách refs hiện tại"
+    if is_cancel_twin(snapshot, item):
+        return f"nút «{item.get('name')}» này thuộc khung hủy «{item.get('region')}» — chọn nút cùng tên ở khung còn lại"
     dialog_open = any(r.get("in_dialog") for r in refs)
     if dialog_open and not item.get("in_dialog"):
         return "đang có hộp thoại che trang — đóng hộp thoại trước"
@@ -75,7 +77,10 @@ def find_problem(action: Any, snapshot: Snapshot, route: Mapping[str, Any], ctx:
 def _finalize(action: Mapping[str, Any], snapshot: Snapshot, ctx: StepContext) -> dict[str, Any]:
     """Gắn nhãn `field` theo cấu trúc form (không tin nhãn do model tự ghi) và chuyển ô mã xác thực thành bàn giao."""
     out = {k: v for k, v in action.items() if k != "field"}
-    item = find_ref(snapshot, out.get("ref"))
+    item = canonical_target(snapshot, out)
+    if item is not None:
+        # Nhật ký, cổng an ninh và bộ nhớ đều so khớp theo (role, name, region) của trang, không theo chữ model chép.
+        out.update({k: item.get(k) for k in ("ref", "role", "name", "region")})
     field = infer_field(snapshot, item, submitted=int(ctx.get("submit_count") or 0) >= 1)
     if field in ("otp_code", "otp_submit"):
         otp = otp_input(snapshot) or {}

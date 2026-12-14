@@ -33,6 +33,24 @@ def find_ref(snapshot: Mapping[str, Any], ref: Any) -> dict[str, Any] | None:
     return next((r for r in all_refs(snapshot) if r.get("ref") == ref), None) if ref else None
 
 
+def clean_region(text: Any) -> str:
+    """Bỏ phần trang trí model hay chép kèm: `vùng «X»` / `«X»` -> `x` (đã chuẩn hóa)."""
+    s = norm(text)
+    m = re.fullmatch(r"(?:vùng|region)?\s*[:=]?\s*[«\"'](.+)[»\"']", s)
+    return m.group(1).strip() if m else s
+
+
+def canonical_target(snapshot: Mapping[str, Any], action: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Phần tử model thật sự nhắm tới: `region` hợp lệ quyết định giữa các nút trùng tên, nếu không thì theo `ref`."""
+    item = find_ref(snapshot, action.get("ref"))
+    if item is None:
+        return None
+    want = clean_region(action.get("region"))
+    twins = [r for r in all_refs(snapshot) if r.get("role") == item.get("role") and r.get("name") == item.get("name")]
+    matched = [r for r in twins if want and norm(r.get("region")) == want]
+    return matched[0] if len(matched) == 1 else item
+
+
 def resolve_target(snapshot: Mapping[str, Any], action: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str, str]:
     """Phân giải đích thật của hành động -> `(item, error_code, detail)`.
 
@@ -44,7 +62,7 @@ def resolve_target(snapshot: Mapping[str, Any], action: Mapping[str, Any]) -> tu
     twins = [r for r in all_refs(snapshot) if r.get("role") == item.get("role") and r.get("name") == item.get("name")]
     if len(twins) < 2:
         return item, "OK", ""
-    want = norm(action.get("region"))
+    want = clean_region(action.get("region"))
     matched = [r for r in twins if want and norm(r.get("region")) == want]
     if len(matched) == 1:
         return matched[0], "OK", ""
