@@ -83,6 +83,17 @@ def _room_context(memory: Mapping[str, Any], default_section: str) -> str:
     ])
 
 
+def _shelf_view(route_info: str, memory: Mapping[str, Any]) -> tuple[str, str]:
+    """Thay kết quả thị giác ban đầu bằng vị trí đã xác minh và nêu mã tem của đúng ấn bản đó."""
+    state = memory.get("shelf") or {}
+    target = str(state.get("target") or "")
+    if not target:
+        return route_info, ""
+    route_info = re.sub(r"SLOT_\d", f"SLOT_{target}", re.sub(r"vật phẩm vị trí \d", f"vật phẩm vị trí {target}", route_info))
+    stamp = (state.get("stamps") or {}).get(target)
+    return route_info, f"\nẤn bản đã chọn: vị trí {target}, mã {stamp}. Mã của các vị trí khác là mồi nhử." if stamp else ""
+
+
 def compress_context(
     snapshot: Snapshot,
     route: Mapping[str, Any],
@@ -95,13 +106,14 @@ def compress_context(
     if not (delegation and route_info and room):
         return default_prompt  # khuôn prompt lạ: không đoán
     memory = ctx.get("memory") or {}
+    route_info, chosen = _shelf_view(_minify(route_info), memory)
     rooms_done = (memory.get("progress_log") or {}).get("rooms_completed") or []
     prompt = "\n\n".join([
         f"<delegation>\n{_minify(delegation)}\n</delegation>",
         f"<progress_log>\nđã qua: {json.dumps(rooms_done, ensure_ascii=False)}\n</progress_log>",
         f"<verified_facts>\n{_facts(memory)}\n</verified_facts>",
         f"<unverified_hypotheses>\n{_hypotheses(memory)}\n</unverified_hypotheses>",
-        f"<route_and_tools>\n{_minify(route_info)}\n</route_and_tools>",
+        f"<route_and_tools>\n{route_info}{chosen}\n</route_and_tools>",
         f"<room_context>\n{_room_context(memory, room)}\n</room_context>",
         "<current_snapshot>\n"
         f"alerts: {json.dumps(snapshot.get('alerts') or [], ensure_ascii=False)}\n"

@@ -11,6 +11,7 @@ import re
 from typing import Any, Mapping
 
 from harness.agent.semantics import ROOM_REGION, STAMP_RE, all_refs, cashier_controls, fact_entry, norm
+from harness.agent.shelf import BOOK_RE
 from harness.runtime.memory_schema import ensure_memory_structure
 from harness.runtime.types import Snapshot
 
@@ -189,6 +190,10 @@ def _track_room(snapshot: Snapshot, memory: dict[str, Any]) -> None:
     log = memory.get("tried_actions_log") or []
     if title and title != memory.get("room_key"):
         memory["room_key"], memory["room_log_start"], memory["workbench"] = title, len(log), ""
+        memory.pop("shelf", None)
+    book = BOOK_RE.search(str(snapshot.get("text") or ""))
+    if book and not cashier_controls(snapshot):
+        memory.setdefault("shelf", {}).setdefault("stamps", {})[book.group(1)] = book.group(2)
     refs = all_refs(snapshot)
     if any(r.get("role") in ("combobox", "textbox") or _WHEEL_RE.match(norm(r.get("name"))) for r in refs):
         opened = [e for e in log[memory.get("room_log_start") or 0:] if e.get("ok") and e.get("region") == ROOM_REGION]

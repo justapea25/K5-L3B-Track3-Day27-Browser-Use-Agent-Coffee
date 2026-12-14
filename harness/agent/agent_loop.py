@@ -6,6 +6,7 @@ from typing import Any, Callable, Mapping
 
 from harness.agent.autopilot import next_known_step
 from harness.agent.semantics import all_refs, canonical_target, infer_field, is_cancel_twin, norm, otp_input
+from harness.agent.shelf import shelf_step, target_slot
 from harness.runtime.types import Snapshot, StepContext
 
 REPAIR_MODEL = "gemini-3.8-flash"
@@ -38,7 +39,7 @@ def find_problem(action: Any, snapshot: Snapshot, route: Mapping[str, Any], ctx:
         return "nhiệm vụ chưa xong (xong thì hệ thống tự chuyển phòng) — chọn một thao tác khác"
 
     refs = all_refs(snapshot)
-    picked = _picked_slot(prompt)
+    picked = target_slot(ctx.get("memory") or {}, _picked_slot(prompt))
     if kind == "visual_triage_shelf":
         if not route.get("use_visual_decision"):
             return "kệ chưa hiện ảnh — bật đèn trước"
@@ -99,7 +100,18 @@ def run_agent_step(
 ) -> dict[str, Any] | None:
     """Bước cơ học thì đi thẳng ($0); còn lại gọi model 1 lần; chỉ gọi lần 2 (model mạnh hơn, kèm lý do) khi kiểm tra tất định không đạt."""
     prompt = str(ctx.get("compressed_prompt") or "")
-    known = next_known_step(snapshot, ctx, _picked_slot(prompt))
+
+    def look(question: str) -> Any:
+        resp = llm_tools["call_chat"](
+            system_prompt="Bạn đối chiếu ảnh với mô tả bằng tiếng Việt. Chỉ trả JSON.", user_text=question,
+            model=REPAIR_MODEL, reasoning_effort="low", max_output_tokens=1500, temperature=0.0, send_image=True,
+        )
+        return resp.get("parsed") if isinstance(resp, Mapping) else None
+
+    step = shelf_step(snapshot, ctx, _picked_slot(prompt), look)
+    if step is not None:
+        return _finalize(step, snapshot, ctx)
+    known = next_known_step(snapshot, ctx, target_slot(ctx.get("memory") or {}, _picked_slot(prompt)))
     if known is not None and not find_problem(known, snapshot, route, ctx, prompt):
         return _finalize(known, snapshot, ctx)
     system = llm_tools["compose_system_prompt"](route.get("context_id"))
