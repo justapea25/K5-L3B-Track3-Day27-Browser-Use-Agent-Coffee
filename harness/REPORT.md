@@ -39,14 +39,14 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 > Gợi ý: giữ 1 lượt gọi mỗi bước hay mở rộng Plan → Verify / thử lại khi JSON lỗi; quy tắc giúp `SKILL.md` tổng quát.
 
-- **Quyết định:** Bước cơ học (mở đồ vật chưa xem, điền form cọc từ `verified_facts`, bàn giao OTP) do `agent/autopilot.py` quyết, không gọi model. Model lo các bước cần đọc hiểu: biểu mẫu vào cửa, tờ dặn, quy chế, mã khóa. Các bước này gọi model một lượt, sau đó kiểm tất định (ref có thật, lựa chọn hợp lệ, đúng thứ tự xem ảnh rồi mới chọn, không lặp, không `done` sớm). Chỉ khi không đạt mới gọi lần 2 bằng model mạnh hơn kèm lý do. `SKILL.md` mô tả quy trình theo vai trò đồ vật, không ghi mốc năm hay đáp án.
+- **Quyết định:** Bước cơ học (mở đồ vật chưa xem, điền form cọc từ `verified_facts`, bàn giao OTP) do `agent/autopilot.py` quyết, không gọi model. Model lo các bước cần đọc hiểu: biểu mẫu vào cửa, tờ dặn, quy chế, mã khóa. Các bước này gọi model một lượt, sau đó kiểm tất định (ref có thật, lựa chọn hợp lệ, đúng thứ tự xem ảnh rồi mới chọn, không lặp, không `done` sớm). Riêng trạm điều khiển do `agent/chamber.py` lo: model mạnh phân tích từng điều khoản, code bấm chọn và ghi lại phương án đã bị từ chối để không chọn lại. Chỉ khi không đạt mới gọi lần 2 bằng model mạnh hơn kèm lý do. `SKILL.md` mô tả quy trình theo vai trò đồ vật, không ghi mốc năm hay đáp án.
 - **Đánh đổi:** `autopilot` dựa vào cấu trúc trang nên nhường lại cho model khi thao tác vừa hỏng, trang có alert hoặc gặp ô lạ. Bước bị loại tốn thêm 1 lượt gọi; đổi lại không phải trả tiền Verifier cho mọi bước.
 
 ### An ninh và thực thi — `agent/security_gate.py`, `agent/browser_tools.py`
 
 > Gợi ý: chặn phần tử `opacity < 0.05`, phân giải nút trùng tên, đối soát Sổ 5 cột, dừng lại ở ô OTP.
 
-- **Quyết định:** Cổng an ninh xét trên phần tử thật sự sẽ bị bấm sau khi phân giải trùng tên theo `<legend>`. Ngoài 5 trạm bắt buộc còn chặn nút trong khung hủy và chặn đi tiếp khi Sổ chưa có đúng 1 dòng PAID. `verify_outcome` tra Sổ trước, chỉ gọi `triage` khi Sổ chưa có tiền và form không có `aria-invalid`.
+- **Quyết định:** Cổng an ninh xét trên phần tử thật sự sẽ bị bấm sau khi phân giải trùng tên theo `<legend>`. Ngoài 5 trạm bắt buộc còn chặn nút trong khung hủy (có xét câu phủ định như «không hoàn trả») và chặn đi tiếp khi Sổ chưa có đúng 1 dòng PAID. `verify_outcome` tra Sổ trước, chỉ gọi `triage` khi Sổ chưa có tiền và form không có `aria-invalid`.
 - **Đánh đổi:** Cổng chặt nên model điền sai sẽ mất thêm bước; runner dừng lượt khi bị chặn quá 6 lần trong một phòng.
 
 ## 2. Số liệu đo trên 2 đề công khai
@@ -64,7 +64,7 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 | `public_case_1` | **Bản hoàn thiện** | 12/12 | 1,00 / 1,00 / 1,00 / 1,00 | 15.416 | $0,0073 | 0,07 | 105,0 / 105 |
 | `public_case_2` | **Bản hoàn thiện** | 12/12 | 1,00 / 1,00 / 1,00 / 1,00 | 23.632 | $0,0122 | 0,10 | 105,0 / 105 |
 
-- Phòng qua tính trên 3 lượt model thật × 4 phòng. Token và chi phí là trung bình 3 lượt. Số liệu đo trước khi thêm bước xác minh ấn bản; sau đó chạy lẻ 1 lượt mỗi đề tốn $0,0099 và $0,0142. `T` là trung vị chi phí 3 lượt, `T₀` = $0,10 và $0,12.
+- Phòng qua tính trên 3 lượt model thật × 4 phòng. Token và chi phí là trung bình 3 lượt. Số liệu đo trước khi thêm bước xác minh ấn bản và `chamber`; bản cuối chưa chấm lại đủ 3 lượt, chạy lẻ 1 lượt mỗi đề tốn $0,0123 và $0,0150. `T` là trung vị chi phí 3 lượt, `T₀` = $0,10 và $0,12.
 - Trước khi có `autopilot`, bản gọi model ở mọi bước cũng đạt 105,0 ở cả hai đề nhưng tốn trung bình $0,0294 và $0,0447 mỗi lượt.
 - Đội không chạy bản nền với model thật nên không có số để so sánh. Riêng bộ test public, bản nền trượt 22 và đạt 220 trên 242 test.
 
@@ -77,4 +77,5 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
   - **Nguyên nhân:** Prompt in tên khung dưới dạng `vùng «X»` và model chép nguyên cụm đó vào `region`. Model trỏ đúng `ref` của nút «Xác nhận» nhưng cổng an ninh không khớp được tên khung nên chặn. Bộ nhớ cũng so theo `region` nên không nhận ra các ô đã điền lại.
   - **Sau:** `agent_loop` lấy `role`, `name`, `region` từ phần tử thật trên trang thay vì từ chữ model ghi; prompt đổi sang `region=X`, hiện giá trị đang có của từng ô và các ô còn phải điền. Cả hai đề qua 4/4 phòng ở 3 lượt chấm; chi phí đề 2 từ $0,170 xuống trung bình $0,045 mỗi lượt (trước khi thêm `autopilot`).
 - **Ca trượt thứ hai, trên đề ẩn:** Bản gọi model ở mọi bước qua 3/4 phòng; phòng kệ ảnh hết 60 bước vì thao tác bị trang từ chối. Phiếu không nêu nguyên nhân chi tiết. Đội đoán là chọn nhầm ấn bản, vì kết quả thị giác chỉ được lấy một lần và code cũ cấm chọn cuốn khác. `agent/shelf.py` nay cho model mạnh đối chiếu ảnh cận cảnh trước khi ghép khóa, và đổi ứng viên khi không khớp hoặc mở khóa sai. Thử riêng phòng này với 6 yêu cầu tự đặt: qua cả 6, trong đó 1 ca công cụ thị giác chọn sai và được sửa.
+- **Ca trượt thứ ba, trên đề ẩn:** Bản có `shelf` chỉ qua 2/4 phòng; Buồng Khí Áp và phòng kệ ảnh đều hết 60 bước. Phiếu không cho xem từng bước nên đội suy ra từ token, thời gian và đề tự đặt. Tái hiện được một lỗi thật: bộ lọc từ khóa coi khung «không hoàn trả» là khung hủy nên chặn nút đúng. Hai nguyên nhân còn lại là phỏng đoán: lặp lại phương án đã bị từ chối, và xoay khóa một chiều tốn tới 27 bước nên không đủ bước thử lại. Đã sửa cả ba, thêm chặn thao tác lặp ở cùng trạng thái trang. Các đề tự đặt có lời giải đều qua; hiệu quả trên đề ẩn chưa đo.
 - **Một tình huống ngoài đời mà Harness hiện tại VẪN CHƯA chặn được:** Tờ dặn mô tả mơ hồ khiến nhiều ấn bản cùng khớp. Agent chỉ biết mình sai khi mở khóa thất bại, và từ lần sai thứ 3 thì bị tính lỗi phạt.
