@@ -50,6 +50,7 @@ def _is_stuck(ctx: Mapping[str, Any]) -> bool:
     return len(log) >= 3 and len({(e.get("fingerprint"), e.get("action_type")) for e in log[-3:]}) == 1
 
 
+# Không dùng mức "none": có tuyến của cổng AI từ chối tắt suy luận (HTTP 400 "Reasoning is mandatory").
 def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     """Một model cân bằng cho mọi bước, nâng bậc khi kẹt, hạ bậc khi sắp hết ngân sách."""
     refs = all_refs(snapshot)
@@ -68,7 +69,7 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     elif needs_thinking:
         model, effort, tokens, reason = DEFAULT_MODEL, "low", 1200, "bước nhiều điều kiện"
     else:
-        model, effort, tokens, reason = DEFAULT_MODEL, "none", 400, "bước đọc nhãn và thao tác thẳng"
+        model, effort, tokens, reason = DEFAULT_MODEL, "low", 1000, "bước đọc nhãn và thao tác thẳng"
 
     return {
         "model": model,
