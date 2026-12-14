@@ -143,8 +143,8 @@ def _decide(
         )
         return resp.get("parsed") if isinstance(resp, Mapping) else None
 
-    def look(question: str, effort: str = "medium") -> Any:
-        return expert("Bạn đối chiếu ảnh với mô tả bằng tiếng Việt. Chỉ trả JSON.", question, True, effort)
+    def look(question: str, effort: str = "medium", image: bool = True) -> Any:
+        return expert("Bạn đối chiếu ảnh với mô tả bằng tiếng Việt. Chỉ trả JSON.", question, image, effort)
 
     def think(question: str) -> Any:
         return expert("Bạn áp dụng quy chế vào hồ sơ, cẩn thận từng điều khoản. Chỉ trả JSON.", question, False)
