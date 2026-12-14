@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
-from harness.agent.semantics import STAMP_RE, all_refs, cashier_controls, fact_entry, norm
+from harness.agent.semantics import ROOM_REGION, STAMP_RE, all_refs, cashier_controls, fact_entry, norm
 from harness.runtime.memory_schema import ensure_memory_structure
 from harness.runtime.types import Snapshot
 
@@ -18,6 +18,8 @@ NOTE_MAX_CHARS = 1800
 FORM_KEY = "cashier_form"
 
 _ACCOUNT_RE = re.compile(r"\bTK-[A-Z0-9]+(?:-[A-Z0-9]+)*-\d+")
+_ACCOUNT_LABEL_RE = re.compile(r"tài khoản|thụ hưởng|bên nhận|nơi nhận|người nhận")
+_ACCOUNT_VALUE_RE = re.compile(r"(?=.*\d)[A-Z0-9][A-Z0-9._/-]{4,39}")
 _DEPOSIT_RE = re.compile(r"(?:mức|số tiền)\s+(?:đặt\s+)?cọc\s+(?:quy định|chính thức|phải nộp)\D{0,20}?(\d[\d.,]*)", re.IGNORECASE)
 _DEPOSIT_LOOSE_RE = re.compile(r"(?:mức|số tiền)\s+(?:đặt\s+)?cọc\D{0,20}?(\d[\d.,]*)", re.IGNORECASE)
 _LEDGER_RE = re.compile(r"\b(?:PAID|FAILED|PENDING|REFUNDED)\b")
@@ -113,15 +115,27 @@ def _learn_stamp(snapshot: Snapshot, memory: dict[str, Any], room_changed: bool,
         })
 
 
+def _find_account(text: str) -> str:
+    """Tài khoản nhận cọc trên Khay ví: dạng `TK-…-01`, hoặc giá trị nằm ngay dưới nhãn nói về tài khoản / bên nhận."""
+    m = _ACCOUNT_RE.search(text)
+    if m:
+        return m.group(0)
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    for label, value in zip(lines, lines[1:]):
+        if _ACCOUNT_LABEL_RE.search(norm(label)) and _ACCOUNT_VALUE_RE.fullmatch(value):
+            return value
+    return ""
+
+
 def _learn_wallet(snapshot: Snapshot, memory: dict[str, Any], step: int) -> None:
     text = str(snapshot.get("text") or "")
     if cashier_controls(snapshot) or _LEDGER_RE.search(text):
         return
-    account, deposit = _ACCOUNT_RE.search(text), _DEPOSIT_RE.search(text) or _DEPOSIT_LOOSE_RE.search(text)
+    account, deposit = _find_account(text), _DEPOSIT_RE.search(text) or _DEPOSIT_LOOSE_RE.search(text)
     if not account or not deposit:
         return  # chỉ tin khi cả tài khoản lẫn mức cọc quy định cùng hiện trên một tấm (Khay ví)
-    _put_fact(memory, "wallet_receiver", account.group(0), durability="durable", channel="dom_text",
-              step=step, exact_text=account.group(0))
+    _put_fact(memory, "wallet_receiver", account, durability="durable", channel="dom_text",
+              step=step, exact_text=account)
     _put_fact(memory, "deposit_amount", re.sub(r"\D", "", deposit.group(1)), durability="durable", channel="dom_text",
               step=step, exact_text=deposit.group(0))
 
@@ -153,7 +167,8 @@ def _track_form(snapshot: Snapshot, memory: dict[str, Any], events: Mapping[str,
     if refilled or clean_page:
         _put_fact(memory, FORM_KEY, "đã điền lại đủ", durability="ephemeral", channel="action_result", step=step)
     else:
-        memory["verified_facts"][FORM_KEY]["value"] = entry_value
+        facts[FORM_KEY]["value"] = entry_value
+        facts[FORM_KEY]["missing"] = missing
 
 
 def _note_closeup(snapshot: Snapshot, memory: dict[str, Any], room_changed: bool) -> None:
@@ -166,6 +181,19 @@ def _note_closeup(snapshot: Snapshot, memory: dict[str, Any], room_changed: bool
                   if str(r.get("name") or "").startswith(prefix)), "")
     if title:
         memory["room_notes"][title] = str(snapshot.get("text") or "")[:NOTE_MAX_CHARS]
+
+
+def _track_room(snapshot: Snapshot, memory: dict[str, Any]) -> None:
+    """Ghi mốc bắt đầu phòng trong nhật ký (theo tiêu đề trang) và tên đồ vật mở ra bộ điều khiển của phòng."""
+    title = next(iter(str(snapshot.get("text") or "").splitlines()), "").strip()
+    log = memory.get("tried_actions_log") or []
+    if title and title != memory.get("room_key"):
+        memory["room_key"], memory["room_log_start"], memory["workbench"] = title, len(log), ""
+    refs = all_refs(snapshot)
+    if any(r.get("role") in ("combobox", "textbox") or _WHEEL_RE.match(norm(r.get("name"))) for r in refs):
+        opened = [e for e in log[memory.get("room_log_start") or 0:] if e.get("ok") and e.get("region") == ROOM_REGION]
+        if opened:
+            memory["workbench"] = opened[-1].get("name")
 
 
 def update_memory(
@@ -182,6 +210,7 @@ def update_memory(
     step = int((ctx or {}).get("step_index") or 0)
     events = _page_events(memory, ctx)
 
+    _track_room(snapshot, memory)
     _learn_stamp(snapshot, memory, events["room_changed"], step)
     _learn_wallet(snapshot, memory, step)
     _track_form(snapshot, memory, events, step)

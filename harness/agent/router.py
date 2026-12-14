@@ -29,6 +29,8 @@ def _shelf_images(snapshot: Snapshot) -> int:
 def _context_id(snapshot: Snapshot) -> str | None:
     if otp_input(snapshot) is not None or cashier_controls(snapshot):
         return "thu_ngan"
+    if any(r.get("role") == "combobox" for r in all_refs(snapshot)):
+        return "khi_ap"  # ô chọn ngoài biểu mẫu cọc chỉ có ở trạm điều khiển
     if _shelf_images(snapshot) >= MIN_SHELF_IMAGES:
         return "muc_luc"
     # Cửa và cổng mang tên phòng KẾ TIẾP nên không dùng làm dấu hiệu nhận phòng.
@@ -57,6 +59,9 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     context_id = _context_id(snapshot)
     visual = _shelf_images(snapshot) >= MIN_SHELF_IMAGES
     # Bước cần suy luận: đối chiếu quy chế ở trạm điều khiển, hoặc trang đang báo lỗi.
+    terminal = [r for r in refs if r.get("role") == "combobox"] if context_id == "khi_ap" else []
+    # Đúng một bước quyết định cả phòng: so hồ sơ với quy chế để chọn phương thức đầu tiên, hoặc chọn lại sau khi bị từ chối.
+    rule_decision = len(terminal) == 1 or bool(terminal and snapshot.get("alerts"))
     needs_thinking = bool(snapshot.get("alerts")) or (
         context_id == "khi_ap" and any(r.get("role") == "combobox" for r in refs if r.get("region") != ROOM_REGION)
     )
@@ -66,6 +71,8 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         model, effort, tokens, reason = cheapest_chat_model(), "low", 800, "sắp hết ngân sách lượt chạy"
     elif _is_stuck(ctx):
         model, effort, tokens, reason = RESCUE_MODEL, "low", 1500, "kẹt lặp lại — nâng bậc"
+    elif rule_decision:
+        model, effort, tokens, reason = RESCUE_MODEL, "low", 1500, "đối chiếu quy chế — dùng model mạnh"
     elif needs_thinking:
         model, effort, tokens, reason = DEFAULT_MODEL, "low", 1200, "bước nhiều điều kiện"
     else:

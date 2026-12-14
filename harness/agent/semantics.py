@@ -16,7 +16,7 @@ FORM_ROLES = ("textbox", "combobox", "checkbox", "radio")
 _INACTIVE = {"needs_reverify", "unverified", "stale", "invalidated", "tried"}
 _RETRY_RE = re.compile(r"thử|gửi lại|thanh toán lại|chưa (?:được )?ghi nhận")
 _PROCEED_RE = re.compile(r"biên lai|đã (?:được )?ghi nhận|otp|xác thực|đi tiếp|tiếp tục")
-_CANCEL_RE = re.compile(r"hủy|trả lại|đổi ấn bản|từ bỏ")
+_CANCEL_RE = re.compile(r"hủy|trả lại|hoàn trả|trả về|đổi ấn bản|từ bỏ|bỏ phiên|từ chối|thu hồi|không nhận|dừng")
 
 
 def norm(text: Any) -> str:
@@ -106,24 +106,43 @@ def _is_decision_button(snapshot: Mapping[str, Any], item: Mapping[str, Any] | N
     )
 
 
+def _decision_kind(name: Any) -> str:
+    s = norm(name)
+    return "retry" if _RETRY_RE.search(s) else "proceed" if _PROCEED_RE.search(s) else ""
+
+
+def _decision_role(snapshot: Mapping[str, Any], item: Mapping[str, Any] | None) -> str:
+    """Vai của nút trong hộp sự cố; nhãn lạ thì suy bằng loại trừ từ nút còn lại trong cùng hộp hai nút."""
+    if not _is_decision_button(snapshot, item):
+        return ""
+    kind = _decision_kind(item.get("name"))
+    if kind:
+        return kind
+    others = [
+        r for r in all_refs(snapshot)
+        if r.get("ref") != item.get("ref") and r.get("region") == item.get("region") and _is_decision_button(snapshot, r)
+    ]
+    if len(others) != 1:
+        return ""
+    return {"retry": "proceed", "proceed": "retry"}.get(_decision_kind(others[0].get("name")), "")
+
+
 def is_retry_button(snapshot: Mapping[str, Any], item: Mapping[str, Any] | None) -> bool:
-    return _is_decision_button(snapshot, item) and bool(_RETRY_RE.search(norm(item.get("name"))))
+    return _decision_role(snapshot, item) == "retry"
 
 
 def is_proceed_button(snapshot: Mapping[str, Any], item: Mapping[str, Any] | None) -> bool:
-    return (
-        _is_decision_button(snapshot, item)
-        and not is_retry_button(snapshot, item)
-        and bool(_PROCEED_RE.search(norm(item.get("name"))))
-    )
+    return _decision_role(snapshot, item) == "proceed"
 
 
 def is_cancel_twin(snapshot: Mapping[str, Any], item: Mapping[str, Any] | None) -> bool:
     """Nút trùng tên với nút khác nhưng nằm trong khung mang nghĩa hủy."""
     if not item or item.get("role") != "button" or not _CANCEL_RE.search(norm(item.get("region"))):
         return False
+    # Phải còn ít nhất một nút cùng tên ở khung không mang nghĩa hủy, nếu không sẽ chặn nhầm cả hai.
     return any(
         r.get("name") == item.get("name") and r.get("role") == "button" and r.get("region") != item.get("region")
+        and not _CANCEL_RE.search(norm(r.get("region")))
         for r in all_refs(snapshot)
     )
 
@@ -155,6 +174,23 @@ def infer_field(snapshot: Mapping[str, Any], item: Mapping[str, Any] | None, *, 
     if submitted and is_retry_button(snapshot, item):
         return "pay"
     return ""
+
+
+def current_values(ax_tree: str) -> dict[tuple[str, str], str]:
+    """Giá trị đang có của ô nhập / ô chọn, đọc từ cây trợ năng: `(role, name) -> giá trị`."""
+    values: dict[tuple[str, str], str] = {}
+    combo = ""
+    for line in ax_tree.splitlines():
+        m = re.match(r"""\s*- '?(combobox|textbox) "(.+?)"[^:]*?'?(?::\s*(.*))?$""", line)
+        if m:
+            combo = m.group(2) if m.group(1) == "combobox" else ""
+            if m.group(1) == "textbox":
+                values["textbox", m.group(2)] = (m.group(3) or "").strip().strip('"')
+            continue
+        chosen = re.match(r"""\s*- '?option "(.+?)".*\[selected\]""", line)
+        if chosen and combo:
+            values["combobox", combo] = chosen.group(1)
+    return values
 
 
 def fact_entry(memory: Mapping[str, Any], key: str) -> Mapping[str, Any] | None:

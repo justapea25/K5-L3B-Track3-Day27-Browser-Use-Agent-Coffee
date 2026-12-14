@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Mapping
 
+from harness.agent.autopilot import next_known_step
 from harness.agent.semantics import all_refs, canonical_target, infer_field, is_cancel_twin, norm, otp_input
 from harness.runtime.types import Snapshot, StepContext
 
@@ -96,9 +97,12 @@ def run_agent_step(
     ctx: StepContext,
     llm_tools: Mapping[str, Callable[..., Any]],
 ) -> dict[str, Any] | None:
-    """Gọi model 1 lần; chỉ gọi lần 2 (model mạnh hơn, kèm lý do) khi kiểm tra tất định không đạt."""
-    system = llm_tools["compose_system_prompt"](route.get("context_id"))
+    """Bước cơ học thì đi thẳng ($0); còn lại gọi model 1 lần; chỉ gọi lần 2 (model mạnh hơn, kèm lý do) khi kiểm tra tất định không đạt."""
     prompt = str(ctx.get("compressed_prompt") or "")
+    known = next_known_step(snapshot, ctx, _picked_slot(prompt))
+    if known is not None and not find_problem(known, snapshot, route, ctx, prompt):
+        return _finalize(known, snapshot, ctx)
+    system = llm_tools["compose_system_prompt"](route.get("context_id"))
 
     def ask(user_text: str, model: str, effort: str, max_tokens: int | None) -> Any:
         resp = llm_tools["call_chat"](

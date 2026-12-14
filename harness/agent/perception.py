@@ -16,6 +16,7 @@ _REF_KEYS = (
     "described_by", "options", "checked", "href", "src", "opacity", "bbox", "fingerprint",
 )
 _GLUED_COPY_RE = re.compile(r"(?<=[\dđ])Copy\b")
+_TRAILING_COPY_RE = re.compile(r"(?<=\S)\s*Copy$")
 _WHEEL_LINE_RE = re.compile(r"[▲▼\d]")
 
 
@@ -23,6 +24,7 @@ def _clean_text(text: str, items: list[dict[str, Any]]) -> str:
     """Bỏ các dòng chữ chỉ lặp lại tên nút / lựa chọn đã có trong `refs`, giữ nguyên mọi nội dung khác."""
     redundant: set[str] = set()
     has_wheels = False
+    has_copy = any(str(it.get("accessible_name") or "").startswith("Copy ") for it in items)
     for it in items:
         name = str(it.get("accessible_name") or "").strip()
         if it.get("role") == "button":
@@ -32,6 +34,8 @@ def _clean_text(text: str, items: list[dict[str, Any]]) -> str:
     out: list[str] = []
     for raw_line in text.splitlines():
         line = _GLUED_COPY_RE.sub("", raw_line).strip()
+        if has_copy:  # nút «Copy …» nằm ngay sau giá trị nên chữ của nó dính vào giá trị
+            line = _TRAILING_COPY_RE.sub("", line)
         if not line or line in redundant or line.endswith("Cất lại"):
             continue
         if has_wheels and _WHEEL_LINE_RE.fullmatch(line):
