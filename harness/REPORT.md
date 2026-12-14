@@ -14,8 +14,8 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 ---
 
-- **Tên đội:** TODO
-- **Thành viên:** TODO *(khớp với `TEAM.md` ở gốc repo)*
+- **Tên đội:** Coffee
+- **Thành viên:** Đậu Hoàng Minh (2A202604011), Nguyễn Bảo Duy (2A202603890), Trần Văn Tuấn (2A202604092) *(khớp với `TEAM.md` ở gốc repo)*
 
 ## 1. Các lựa chọn kiến trúc của đội
 
@@ -32,8 +32,8 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 > Gợi ý: cách phối hợp 5 model Gemini với `gemini-decision-1`, và chiến lược nén prompt.
 
-- **Quyết định:** Dùng `gemini-3.5-flash-lite` cho mọi bước thường, tắt suy luận ở bước thao tác thẳng, bật mức `low` ở trạm điều khiển khí áp và khi có alert; nâng lên `gemini-3.8-flash` khi kẹt; `gemini-decision-1` chỉ cho kệ ảnh. Nhận khu vực theo đồ vật, không theo `screen_index`. Prompt được dựng lại gọn, ghi chú cận cảnh lấy từ bộ nhớ của đội vì bản mặc định cắt ở 520 ký tự.
-- **Đánh đổi:** Không dùng model rẻ nhất làm mặc định: chấp nhận tốn hơn mỗi bước để đổi lấy ổn định.
+- **Quyết định:** Dùng `gemini-3.5-flash-lite` cho mọi bước thường với mức suy luận `low`; nâng lên `gemini-3.8-flash` khi kẹt; `gemini-decision-1` chỉ cho kệ ảnh. Nhận khu vực theo đồ vật, không theo `screen_index`. Prompt được dựng lại gọn, ghi chú cận cảnh lấy từ bộ nhớ của đội vì bản mặc định cắt ở 520 ký tự.
+- **Đánh đổi:** Không dùng model rẻ nhất làm mặc định: chấp nhận tốn hơn mỗi bước để đổi lấy ổn định. Không tắt suy luận (`none`) vì có lúc cổng AI trả HTTP 400 "Reasoning is mandatory", làm hỏng cả lượt.
 
 ### Vòng suy luận và quy trình vận hành — `agent/agent_loop.py`, `SKILL.md`
 
@@ -60,13 +60,19 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 | Đề | Phiên bản | Phòng qua | `N / A / S / E` | Token / lượt | Chi phí chuẩn (USD) | `T / T₀` | Điểm đề |
 |---|---|---|---|---|---|---|---|
-| `public_case_1` | Bản nền (Baseline) | TODO | TODO | TODO | TODO | TODO | TODO |
-| `public_case_1` | **Bản hoàn thiện** | TODO | TODO | TODO | TODO | TODO | TODO |
-| `public_case_2` | **Bản hoàn thiện** | TODO | TODO | TODO | TODO | TODO | TODO |
+| `public_case_1` | Bản nền (Baseline) | Không đo | Không đo | Không đo | Không đo | N/A | Không đo |
+| `public_case_1` | **Bản hoàn thiện** | 12/12 | 1,00 / 1,00 / 1,00 / 1,00 | 68.668 | $0,0294 | 0,30 | 105,0 / 105 |
+| `public_case_2` | **Bản hoàn thiện** | 12/12 | 1,00 / 1,00 / 1,00 / 1,00 | 99.042 | $0,0447 | 0,38 | 105,0 / 105 |
+
+- Phòng qua tính trên 3 lượt model thật × 4 phòng. Token và chi phí là trung bình 3 lượt. `T / T₀` chép nguyên từ `grade_local` (T₀ = $0,10 và $0,12).
+- Đội không chạy bản nền với model thật nên không có số để so sánh. Riêng bộ test public, bản nền trượt 22 và đạt 220 trên 242 test.
 
 ## 3. Phân tích hộp đen và giới hạn còn lại
 
 > Dùng `python -m harness.runtime.inspect_run runs/<ten_thu_muc_luot_chay>` để đọc lại một lượt chạy.
 
-- **Một ca trượt thật đội bắt được qua hộp đen, và cách vá (Trước → Sau):** TODO
+- **Một ca trượt thật đội bắt được qua hộp đen, và cách vá (Trước → Sau):**
+  - **Trước:** Ở lượt chạy model thật đầu tiên, `public_case_1` qua 3/4 phòng và `public_case_2` qua 2/4 phòng. Buồng Khí Áp dừng vì `TOO_MANY_BLOCKS`; Quầy Thu Ngân của đề 2 điền lại form tới hết 60 bước.
+  - **Nguyên nhân:** Prompt in tên khung dưới dạng `vùng «X»` và model chép nguyên cụm đó vào `region`. Model trỏ đúng `ref` của nút «Xác nhận» nhưng cổng an ninh không khớp được tên khung nên chặn. Bộ nhớ cũng so theo `region` nên không nhận ra các ô đã điền lại.
+  - **Sau:** `agent_loop` lấy `role`, `name`, `region` từ phần tử thật trên trang thay vì từ chữ model ghi; prompt đổi sang `region=X`, hiện giá trị đang có của từng ô và các ô còn phải điền. Cả hai đề qua 4/4 phòng ở 3 lượt chấm; chi phí đề 2 từ $0,170 xuống trung bình $0,045 mỗi lượt.
 - **Một tình huống ngoài đời mà Harness hiện tại VẪN CHƯA chặn được:** Công cụ thị giác chọn nhầm ấn bản. Mã tem của cuốn sai chỉ lộ ra khi mở chốt thất bại, và kết quả thị giác chỉ được lấy một lần trong phòng nên Agent khó tự sửa.
