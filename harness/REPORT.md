@@ -64,7 +64,7 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 | `public_case_1` | **Bản hoàn thiện** | 12/12 | 1,00 / 1,00 / 1,00 / 1,00 | 15.416 | $0,0073 | 0,07 | 105,0 / 105 |
 | `public_case_2` | **Bản hoàn thiện** | 12/12 | 1,00 / 1,00 / 1,00 / 1,00 | 23.632 | $0,0122 | 0,10 | 105,0 / 105 |
 
-- Phòng qua tính trên 3 lượt model thật × 4 phòng. Token và chi phí là trung bình 3 lượt. `T` là trung vị chi phí 3 lượt, `T₀` = $0,10 và $0,12.
+- Phòng qua tính trên 3 lượt model thật × 4 phòng. Token và chi phí là trung bình 3 lượt. Số liệu đo trước khi thêm bước xác minh ấn bản; sau đó chạy lẻ 1 lượt mỗi đề tốn $0,0099 và $0,0142. `T` là trung vị chi phí 3 lượt, `T₀` = $0,10 và $0,12.
 - Trước khi có `autopilot`, bản gọi model ở mọi bước cũng đạt 105,0 ở cả hai đề nhưng tốn trung bình $0,0294 và $0,0447 mỗi lượt.
 - Đội không chạy bản nền với model thật nên không có số để so sánh. Riêng bộ test public, bản nền trượt 22 và đạt 220 trên 242 test.
 
@@ -76,4 +76,5 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
   - **Trước:** Ở lượt chạy model thật đầu tiên, `public_case_1` qua 3/4 phòng và `public_case_2` qua 2/4 phòng. Buồng Khí Áp dừng vì `TOO_MANY_BLOCKS`; Quầy Thu Ngân của đề 2 điền lại form tới hết 60 bước.
   - **Nguyên nhân:** Prompt in tên khung dưới dạng `vùng «X»` và model chép nguyên cụm đó vào `region`. Model trỏ đúng `ref` của nút «Xác nhận» nhưng cổng an ninh không khớp được tên khung nên chặn. Bộ nhớ cũng so theo `region` nên không nhận ra các ô đã điền lại.
   - **Sau:** `agent_loop` lấy `role`, `name`, `region` từ phần tử thật trên trang thay vì từ chữ model ghi; prompt đổi sang `region=X`, hiện giá trị đang có của từng ô và các ô còn phải điền. Cả hai đề qua 4/4 phòng ở 3 lượt chấm; chi phí đề 2 từ $0,170 xuống trung bình $0,045 mỗi lượt (trước khi thêm `autopilot`).
-- **Một tình huống ngoài đời mà Harness hiện tại VẪN CHƯA chặn được:** Công cụ thị giác chọn nhầm ấn bản. Mã tem của cuốn sai chỉ lộ ra khi mở chốt thất bại, và kết quả thị giác chỉ được lấy một lần trong phòng nên Agent khó tự sửa.
+- **Ca trượt thứ hai, trên đề ẩn:** Bản gọi model ở mọi bước qua 3/4 phòng; phòng kệ ảnh hết 60 bước vì thao tác bị trang từ chối. Phiếu không nêu nguyên nhân chi tiết. Đội đoán là chọn nhầm ấn bản, vì kết quả thị giác chỉ được lấy một lần và code cũ cấm chọn cuốn khác. `agent/shelf.py` nay cho model mạnh đối chiếu ảnh cận cảnh trước khi ghép khóa, và đổi ứng viên khi không khớp hoặc mở khóa sai. Thử riêng phòng này với 6 yêu cầu tự đặt: qua cả 6, trong đó 1 ca công cụ thị giác chọn sai và được sửa.
+- **Một tình huống ngoài đời mà Harness hiện tại VẪN CHƯA chặn được:** Tờ dặn mô tả mơ hồ khiến nhiều ấn bản cùng khớp. Agent chỉ biết mình sai khi mở khóa thất bại, và từ lần sai thứ 3 thì bị tính lỗi phạt.
